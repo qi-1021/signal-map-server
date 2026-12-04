@@ -191,6 +191,34 @@ paths:
                 type: object
                 additionalProperties: true
 
+  /federation/v1/aggregates:
+    get:
+      summary: 联邦格网聚合快照
+      description: |
+        返回本实例的本地聚合，不包含从其他实例导入的数据。响应头
+        `X-SM-Federation-Signature` 为 Ed25519 对原始 JSON body 的签名。
+      parameters:
+        - name: window
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 3650, default: 90 }
+      responses:
+        "200":
+          description: 带签名的快照
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  protocol: { type: string }
+                  instance_id: { type: string }
+                  generated_at: { type: string, format: date-time }
+                  window_days: { type: integer }
+                  cells:
+                    type: array
+                    items: { $ref: "#/components/schemas/CellAggregate" }
+        "503":
+          description: 实例未配置联邦密钥
+
   /probe/v1/ping:
     get:
       summary: 小响应时延探针

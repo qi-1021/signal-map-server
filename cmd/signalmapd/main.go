@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/qi-1021/signal-map-server/internal/api"
 	"github.com/qi-1021/signal-map-server/internal/config"
+	"github.com/qi-1021/signal-map-server/internal/federation"
 	"github.com/qi-1021/signal-map-server/internal/store"
 )
 
@@ -33,6 +34,10 @@ func main() {
 		}
 	case "migrate":
 		if err := migrate(cfg); err != nil {
+			log.Fatal(err)
+		}
+	case "federate":
+		if err := federateOnce(cfg); err != nil {
 			log.Fatal(err)
 		}
 	case "version":
@@ -70,6 +75,9 @@ func serve(cfg config.Config) error {
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
+	if len(cfg.FederationPeers) > 0 {
+		go federationLoop(ctx, st, cfg)
+	}
 	go func() {
 		log.Printf("signal-map listening on %s (instance=%s)", cfg.Addr, cfg.InstanceID)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -81,6 +89,52 @@ func serve(cfg config.Config) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+func federateOnce(cfg config.Config) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	st, err := openStore(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	return syncPeers(ctx, st, cfg)
+}
+
+func federationLoop(ctx context.Context, st store.Store, cfg config.Config) {
+	ticker := time.NewTicker(cfg.FederationInterval)
+	defer ticker.Stop()
+	for {
+		if err := syncPeers(ctx, st, cfg); err != nil {
+			log.Printf("federation sync: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+func syncPeers(ctx context.Context, st store.Store, cfg config.Config) error {
+	var errs []string
+	for _, peer := range cfg.FederationPeers {
+		snap, err := federation.Pull(ctx, peer)
+		if err != nil {
+			errs = append(errs, peer+": "+err.Error())
+			continue
+		}
+		if err := st.ReplaceFederatedAggregates(ctx, snap.InstanceID, snap.Cells); err != nil {
+			errs = append(errs, peer+": "+err.Error())
+			continue
+		}
+		log.Printf("federation: imported %d cells from %s (%s)", len(snap.Cells), peer, snap.InstanceID)
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "; "))
+	}
+	return nil
 }
 
 func migrate(cfg config.Config) error {

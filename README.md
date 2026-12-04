@@ -10,6 +10,7 @@ GeoJSON / 地图瓦片，并预留多实例联邦同步。
 - 客户端仓库：<https://github.com/qi-1021/signal-map-android>
 - 完整开发计划：[`docs/PLAN.md`](docs/PLAN.md)
 - API 契约：[`spec/openapi.yaml`](spec/openapi.yaml)
+- 联邦协议：[`docs/FEDERATION.md`](docs/FEDERATION.md)
 - 许可证：AGPL-3.0-or-later
 
 ## 当前状态
@@ -23,10 +24,11 @@ GeoJSON / 地图瓦片，并预留多实例联邦同步。
 - 聚合：`(contributor × H3 × 运营商 × 制式)` 最新值覆盖；
 - 地图：`GET /api/v1/map/cells` 输出 GeoJSON FeatureCollection；
 - 删除：签名删除贡献者的原始观测与格网贡献；
+- 联邦：Ed25519 签名的格网聚合快照，其他实例可定时拉取并合并到地图；
 - 探针：ping、下载、上传基础端点；
 - OpenAPI、迁移、Docker Compose、CI 骨架。
 
-还没完成：热力/等高线瓦片、联邦快照、按月自动分区、真机外场校准。
+还没完成：热力/等高线瓦片、联邦精确去重令牌、按月自动分区、真机外场校准。
 这些按 [`docs/PLAN.md`](docs/PLAN.md) 的路线图继续。
 
 ## 本地运行
@@ -110,6 +112,30 @@ nonce 重放都会拒绝。
 
 筛选参数：`carrier=CMCC|CU|CT|CBN|ALL`，`rat=LTE|NR_NSA|NR_SA|NR_ALL|ALL`，
 `window=7|30|90|365`，`min_n=1`。
+
+## 联邦
+
+实例首次启动会在数据目录生成 `instance.key`（Ed25519）。也可以在启动前指定：
+
+```bash
+export SIGNAL_MAP_INSTANCE_KEY=/data/instance.key
+export SIGNAL_MAP_FEDERATION_PEERS=https://peer-a.example.org,https://peer-b.example.org
+export SIGNAL_MAP_FEDERATION_INTERVAL=1h
+```
+
+`serve` 启动后会立即拉取一次，然后按间隔拉取。也可以手动单次同步：
+
+```bash
+./bin/signalmapd federate
+```
+
+对端必须设置正确的 `SIGNAL_MAP_PUBLIC_BASE_URL`，否则 `/.well-known/signal-map.json`
+里的快照地址会指向错误主机。每次快照响应带 `X-SM-Federation-Signature`，用对端
+well-known 中的 Ed25519 公钥验签。
+
+v0 交换的是每格网的聚合统计（n、P50、P10/P90、吞吐、时延、丢包、置信度），
+地图把本地与远端按样本数加权合并。跨实例的同一贡献者可能被重复计数；精确去重的
+格网令牌方案留到下一阶段。每个实例只导出自己的本地聚合，不转发其他实例的数据。
 
 ## 开发
 

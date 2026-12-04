@@ -1,10 +1,15 @@
 package config
 
 import (
+	"crypto/ed25519"
 	"log"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/qi-1021/signal-map-server/internal/federation"
 )
 
 type Config struct {
@@ -18,6 +23,9 @@ type Config struct {
 	MapWindowDays      int
 	MinContributors    int
 	SnapshotInterval   time.Duration
+	InstancePrivateKey ed25519.PrivateKey
+	FederationPeers    []string
+	FederationInterval time.Duration
 }
 
 func Load() Config {
@@ -32,6 +40,18 @@ func Load() Config {
 		MapWindowDays:      int(envInt64("SIGNAL_MAP_WINDOW_DAYS", 90)),
 		MinContributors:    int(envInt64("SIGNAL_MAP_MIN_CONTRIBUTORS", 1)),
 		SnapshotInterval:   envDuration("SIGNAL_MAP_SNAPSHOT_INTERVAL", 15*time.Minute),
+		FederationInterval: envDuration("SIGNAL_MAP_FEDERATION_INTERVAL", time.Hour),
+	}
+	keyPath := env("SIGNAL_MAP_INSTANCE_KEY", filepath.Join(cfg.DataDir, "instance.key"))
+	if key, err := federation.LoadOrCreateKey(keyPath); err != nil {
+		log.Printf("instance key unavailable (%s): %v; federation endpoints disabled", keyPath, err)
+	} else {
+		cfg.InstancePrivateKey = key
+	}
+	for _, peer := range strings.Split(os.Getenv("SIGNAL_MAP_FEDERATION_PEERS"), ",") {
+		if peer = strings.TrimSpace(peer); peer != "" {
+			cfg.FederationPeers = append(cfg.FederationPeers, strings.TrimRight(peer, "/"))
+		}
 	}
 	if cfg.DatabaseURL == "" {
 		log.Println("DATABASE_URL is empty; using in-memory store (development only)")

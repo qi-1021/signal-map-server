@@ -16,6 +16,7 @@ type Memory struct {
 	contributors map[string]domain.Contributor
 	observations map[string]string
 	cells        map[string]domain.CellContribution
+	federated    map[string][]domain.CellAggregate
 }
 
 func NewMemory() *Memory {
@@ -23,6 +24,7 @@ func NewMemory() *Memory {
 		contributors: make(map[string]domain.Contributor),
 		observations: make(map[string]string),
 		cells:        make(map[string]domain.CellContribution),
+		federated:    make(map[string][]domain.CellAggregate),
 	}
 }
 
@@ -113,7 +115,7 @@ func (m *Memory) Ingest(_ context.Context, contributorID string, observations []
 	return res, nil
 }
 
-func (m *Memory) Aggregates(_ context.Context, filter domain.MapFilter) ([]domain.CellAggregate, error) {
+func (m *Memory) LocalAggregates(_ context.Context, filter domain.MapFilter) ([]domain.CellAggregate, error) {
 	m.mu.RLock()
 	cells := make([]domain.CellContribution, 0, len(m.cells))
 	for _, c := range m.cells {
@@ -121,6 +123,27 @@ func (m *Memory) Aggregates(_ context.Context, filter domain.MapFilter) ([]domai
 	}
 	m.mu.RUnlock()
 	return buildAggregates(cells, filter, time.Now().UTC()), nil
+}
+
+func (m *Memory) Aggregates(ctx context.Context, filter domain.MapFilter) ([]domain.CellAggregate, error) {
+	local, err := m.LocalAggregates(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.RLock()
+	remote := make([]domain.CellAggregate, 0)
+	for _, cells := range m.federated {
+		remote = append(remote, cells...)
+	}
+	m.mu.RUnlock()
+	return mergeAggregates(local, remote, filter, time.Now().UTC()), nil
+}
+
+func (m *Memory) ReplaceFederatedAggregates(_ context.Context, origin string, cells []domain.CellAggregate) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.federated[origin] = append([]domain.CellAggregate(nil), cells...)
+	return nil
 }
 
 func (m *Memory) CellDetail(_ context.Context, h3 string, filter domain.MapFilter) (domain.CellAggregate, error) {

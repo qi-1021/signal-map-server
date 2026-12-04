@@ -19,6 +19,7 @@ import (
 	"github.com/qi-1021/signal-map-server/internal/auth"
 	"github.com/qi-1021/signal-map-server/internal/config"
 	"github.com/qi-1021/signal-map-server/internal/domain"
+	"github.com/qi-1021/signal-map-server/internal/federation"
 	"github.com/qi-1021/signal-map-server/internal/geo"
 	"github.com/qi-1021/signal-map-server/internal/score"
 	"github.com/qi-1021/signal-map-server/internal/store"
@@ -61,6 +62,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/map/cells", s.handleCells)
 	s.mux.HandleFunc("GET /api/v1/cells/{h3}", s.handleCellDetail)
 	s.mux.HandleFunc("GET /.well-known/signal-map.json", s.handleWellKnown)
+	s.mux.HandleFunc("GET /federation/v1/aggregates", s.handleFederationAggregates)
 	s.mux.HandleFunc("GET /probe/v1/ping", s.handleProbePing)
 	s.mux.HandleFunc("GET /probe/v1/down", s.handleProbeDown)
 	s.mux.HandleFunc("POST /probe/v1/up", s.handleProbeUp)
@@ -328,7 +330,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, _ *http.Request) {
 			},
 		},
 		"capabilities": map[string]any{
-			"federation": false,
+			"federation": len(s.cfg.InstancePrivateKey) > 0,
 			"udp_loss":   false,
 			"tiles":      false,
 			"geojson":    true,
@@ -403,17 +405,77 @@ func (s *Server) handleCellDetail(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a)
 }
 
-func (s *Server) handleWellKnown(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"protocol":    "signal-map/federation/1",
+func (s *Server) handleWellKnown(w http.ResponseWriter, r *http.Request) {
+	enabled := len(s.cfg.InstancePrivateKey) > 0
+	meta := map[string]any{
+		"protocol":    federation.Protocol,
 		"instance_id": s.cfg.InstanceID,
 		"base_url":    s.cfg.PublicBaseURL,
 		"public_key":  nil,
 		"capabilities": map[string]bool{
-			"aggregate_snapshot": false,
+			"aggregate_snapshot": enabled,
 			"token_snapshot":     false,
 		},
-	})
+	}
+	if enabled {
+		base := strings.TrimRight(s.cfg.PublicBaseURL, "/")
+		if base == "" {
+			scheme := "http"
+			if r.TLS != nil {
+				scheme = "https"
+			}
+			base = scheme + "://" + r.Host
+		}
+		meta["public_key"] = federation.PublicKeyBase64(s.cfg.InstancePrivateKey)
+		meta["snapshot_url"] = base + "/federation/v1/aggregates"
+	}
+	writeJSON(w, http.StatusOK, meta)
+}
+
+func (s *Server) handleFederationAggregates(w http.ResponseWriter, r *http.Request) {
+	if len(s.cfg.InstancePrivateKey) == 0 {
+		writeError(w, http.StatusServiceUnavailable, "federation_disabled", "instance key is not configured")
+		return
+	}
+	window := s.cfg.MapWindowDays
+	if v := r.URL.Query().Get("window"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 3650 {
+			writeError(w, http.StatusBadRequest, "bad_window", "window must be 1..3650 days")
+			return
+		}
+		window = n
+	}
+	cells := make([]domain.CellAggregate, 0)
+	for _, carrier := range []string{domain.CarrierCMCC, domain.CarrierCU, domain.CarrierCT, domain.CarrierCBN} {
+		for _, rat := range []domain.RAT{domain.RATLTE, domain.RATNRNSA, domain.RATNRSA} {
+			part, err := s.st.LocalAggregates(r.Context(), domain.MapFilter{
+				Carrier: carrier, RAT: rat, WindowDays: window, MinN: 1,
+			})
+			if err != nil {
+				writeError(w, http.StatusInternalServerError, "federation_build_failed", err.Error())
+				return
+			}
+			cells = append(cells, part...)
+		}
+	}
+	snap := federation.Snapshot{
+		Protocol:    federation.Protocol,
+		InstanceID:  s.cfg.InstanceID,
+		GeneratedAt: s.now(),
+		WindowDays:  window,
+		Cells:       cells,
+	}
+	body, err := json.Marshal(snap)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "federation_encode_failed", err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-SM-Federation-Signature", federation.Sign(s.cfg.InstancePrivateKey, body))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
 }
 
 func (s *Server) handleProbePing(w http.ResponseWriter, r *http.Request) {

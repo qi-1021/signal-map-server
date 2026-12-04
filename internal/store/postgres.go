@@ -154,7 +154,7 @@ func (p *Postgres) Ingest(ctx context.Context, contributorID string, observation
 	return res, nil
 }
 
-func (p *Postgres) Aggregates(ctx context.Context, filter domain.MapFilter) ([]domain.CellAggregate, error) {
+func (p *Postgres) LocalAggregates(ctx context.Context, filter domain.MapFilter) ([]domain.CellAggregate, error) {
 	if filter.WindowDays <= 0 {
 		filter.WindowDays = 90
 	}
@@ -187,6 +187,78 @@ func (p *Postgres) Aggregates(ctx context.Context, filter domain.MapFilter) ([]d
 		return nil, err
 	}
 	return buildAggregates(cells, filter, time.Now().UTC()), nil
+}
+
+func (p *Postgres) Aggregates(ctx context.Context, filter domain.MapFilter) ([]domain.CellAggregate, error) {
+	local, err := p.LocalAggregates(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	if filter.WindowDays <= 0 {
+		filter.WindowDays = 90
+	}
+	cutoff := time.Now().UTC().AddDate(0, 0, -filter.WindowDays)
+	rows, err := p.pool.Query(ctx, `
+		select h3_r9, carrier, rat, n, contributor_n, score, score_p10, score_p90,
+		       down_mbps, up_mbps, latency_ms, jitter_ms, loss_pct, rsrp_dbm,
+		       confidence, last_captured_at
+		from federated_cell_stats where last_captured_at >= $1`, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var remote []domain.CellAggregate
+	for rows.Next() {
+		var a domain.CellAggregate
+		var h3int int64
+		var rat string
+		if err := rows.Scan(&h3int, &a.Carrier, &rat, &a.N, &a.ContributorN,
+			&a.Score, &a.ScoreP10, &a.ScoreP90, &a.DownMbps, &a.UpMbps,
+			&a.LatencyMS, &a.JitterMS, &a.LossPct, &a.RSRPDBm, &a.Confidence,
+			&a.LastCapturedAt); err != nil {
+			return nil, err
+		}
+		a.H3R9 = geo.FromInt64(h3int)
+		a.RAT = domain.RAT(rat)
+		lat, lng, err := geo.Center(a.H3R9)
+		if err == nil {
+			a.Latitude, a.Longitude = lat, lng
+		}
+		remote = append(remote, a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return mergeAggregates(local, remote, filter, time.Now().UTC()), nil
+}
+
+func (p *Postgres) ReplaceFederatedAggregates(ctx context.Context, origin string, cells []domain.CellAggregate) error {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `delete from federated_cell_stats where origin_instance=$1`, origin); err != nil {
+		return err
+	}
+	for _, a := range cells {
+		h3int, err := geo.ToInt64(a.H3R9)
+		if err != nil {
+			continue
+		}
+		if _, err := tx.Exec(ctx, `
+			insert into federated_cell_stats (
+				origin_instance, h3_r9, carrier, rat, window_days, n, contributor_n,
+				score, score_p10, score_p90, down_mbps, up_mbps, latency_ms,
+				jitter_ms, loss_pct, rsrp_dbm, confidence, last_captured_at, updated_at
+			) values ($1,$2,$3,$4,90,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,now())`,
+			origin, h3int, a.Carrier, string(a.RAT), a.N, a.ContributorN,
+			a.Score, a.ScoreP10, a.ScoreP90, a.DownMbps, a.UpMbps, a.LatencyMS,
+			a.JitterMS, a.LossPct, a.RSRPDBm, a.Confidence, a.LastCapturedAt); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }
 
 func (p *Postgres) CellDetail(ctx context.Context, h3 string, filter domain.MapFilter) (domain.CellAggregate, error) {

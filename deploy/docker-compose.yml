@@ -29,6 +29,9 @@ services:
       SIGNAL_MAP_INSTANCE_ID: ${SIGNAL_MAP_INSTANCE_ID:-local-dev}
       SIGNAL_MAP_DATA_DIR: /data
       SIGNAL_MAP_MIGRATIONS_DIR: /app/migrations
+      SIGNAL_MAP_INSTANCE_KEY: /data/instance.key
+      SIGNAL_MAP_FEDERATION_PEERS: ${SIGNAL_MAP_FEDERATION_PEERS:-}
+      SIGNAL_MAP_FEDERATION_INTERVAL: ${SIGNAL_MAP_FEDERATION_INTERVAL:-1h}
       SIGNAL_MAP_WINDOW_DAYS: ${SIGNAL_MAP_WINDOW_DAYS:-90}
       SIGNAL_MAP_MIN_CONTRIBUTORS: ${SIGNAL_MAP_MIN_CONTRIBUTORS:-1}
     command: ["sh", "-c", "/app/signalmapd migrate && exec /app/signalmapd serve"]
