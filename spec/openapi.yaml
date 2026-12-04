@@ -1,0 +1,442 @@
+openapi: 3.1.0
+info:
+  title: Signal Map Server API
+  version: 0.1.0
+  description: |
+    信号地图 / Signal Map 服务端 API。
+
+    上传观测使用 ECDSA P-256 签名。签名原文固定为五行：
+
+    ```
+    METHOD
+    PATH_WITH_QUERY
+    SHA256_HEX_BODY
+    TIMESTAMP
+    NONCE
+    ```
+
+    签名使用 `SHA256withECDSA`，输出 ASN.1 DER，再以 base64url 无填充编码。
+servers:
+  - url: http://localhost:8080
+paths:
+  /healthz:
+    get:
+      summary: 健康检查
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  instance: { type: string }
+                  server_time: { type: string, format: date-time }
+
+  /api/v1/config:
+    get:
+      summary: 客户端配置与探针目录
+      responses:
+        "200":
+          description: 配置
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /api/v1/contributors:
+    post:
+      summary: 注册匿名贡献者公钥
+      description: |
+        服务端对公钥 DER 做 SHA-256，取前 16 字节转 base32，加上 `sm_` 前缀作为
+        contributor_id。服务端不接收手机号。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: 注册成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RegisterResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/observations:
+    post:
+      summary: 批量上传观测
+      description: |
+        每个 obs_id 幂等。服务端重新计算评分，客户端提交的 score 会被忽略。
+        同一 `(contributor_id, h3_r9, carrier, rat)` 只保留最新时间的格网贡献，
+        旧样本仍写入原始观测表。
+      parameters:
+        - $ref: "#/components/parameters/SmKey"
+        - $ref: "#/components/parameters/SmTimestamp"
+        - $ref: "#/components/parameters/SmNonce"
+        - $ref: "#/components/parameters/SmSignature"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UploadRequest"
+      responses:
+        "200":
+          description: 上传结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/map/manifest:
+    get:
+      summary: 地图图层清单
+      responses:
+        "200":
+          description: 图层清单
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /api/v1/map/cells:
+    get:
+      summary: 查询格网聚合 GeoJSON
+      parameters:
+        - $ref: "#/components/parameters/Carrier"
+        - $ref: "#/components/parameters/Rat"
+        - $ref: "#/components/parameters/Window"
+        - $ref: "#/components/parameters/MinN"
+      responses:
+        "200":
+          description: GeoJSON FeatureCollection
+          content:
+            application/geo+json:
+              schema:
+                $ref: "#/components/schemas/FeatureCollection"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+
+  /api/v1/cells/{h3}:
+    get:
+      summary: 单格网详情
+      parameters:
+        - name: h3
+          in: path
+          required: true
+          schema: { type: string }
+        - $ref: "#/components/parameters/Carrier"
+        - $ref: "#/components/parameters/Rat"
+        - $ref: "#/components/parameters/Window"
+      responses:
+        "200":
+          description: 聚合详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CellAggregate"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /.well-known/signal-map.json:
+    get:
+      summary: 实例元数据与联邦能力
+      responses:
+        "200":
+          description: 元数据
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+
+  /probe/v1/ping:
+    get:
+      summary: 小响应时延探针
+      parameters:
+        - name: nonce
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: 节点时间
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  nonce: { type: string }
+                  node: { type: string }
+                  server_ms: { type: integer, format: int64 }
+
+  /probe/v1/down:
+    get:
+      summary: 下载吞吐探针
+      parameters:
+        - name: nonce
+          in: query
+          schema: { type: string }
+        - name: bytes
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1, maximum: 4194304 }
+      responses:
+        "200":
+          description: 随机字节
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+
+  /probe/v1/up:
+    post:
+      summary: 上传吞吐探针
+      parameters:
+        - name: nonce
+          in: query
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: 接收字节数
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  received: { type: integer, format: int64 }
+                  server_ms: { type: integer, format: int64 }
+
+components:
+  parameters:
+    SmKey:
+      name: X-SM-Key
+      in: header
+      required: true
+      schema: { type: string }
+    SmTimestamp:
+      name: X-SM-Timestamp
+      in: header
+      required: true
+      description: Unix 秒；与服务器时间偏差不得超过 300 秒
+      schema: { type: string }
+    SmNonce:
+      name: X-SM-Nonce
+      in: header
+      required: true
+      schema: { type: string, minLength: 12, maxLength: 128 }
+    SmSignature:
+      name: X-SM-Signature
+      in: header
+      required: true
+      description: base64url 无填充 ASN.1 DER ECDSA 签名
+      schema: { type: string }
+    Carrier:
+      name: carrier
+      in: query
+      schema:
+        type: string
+        enum: [CMCC, CU, CT, CBN, ALL]
+        default: ALL
+    Rat:
+      name: rat
+      in: query
+      schema:
+        type: string
+        enum: [LTE, NR_NSA, NR_SA, NR_ALL, ALL]
+        default: ALL
+    Window:
+      name: window
+      in: query
+      description: 时间窗，单位天
+      schema: { type: integer, minimum: 1, maximum: 3650, default: 90 }
+    MinN:
+      name: min_n
+      in: query
+      description: 最小贡献者数
+      schema: { type: integer, minimum: 1, default: 1 }
+  responses:
+    BadRequest:
+      description: 请求错误
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: 未认证或签名错误
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: 冲突或重放
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: 不存在
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+    RegisterRequest:
+      type: object
+      required: [public_key, key_algo, carrier_mccmnc, sim_slot]
+      properties:
+        public_key:
+          type: string
+          description: base64url 无填充的 X.509 SubjectPublicKeyInfo DER
+        key_algo:
+          type: string
+          enum: [ES256]
+        carrier_mccmnc: { type: string, example: "46000" }
+        sim_slot: { type: integer, minimum: 0 }
+        device:
+          type: object
+          properties:
+            manufacturer: { type: string }
+            model: { type: string }
+            api: { type: integer }
+        app_version: { type: string }
+    RegisterResponse:
+      type: object
+      properties:
+        contributor_id: { type: string }
+        key_algo: { type: string }
+        created_at: { type: string, format: date-time }
+    UploadRequest:
+      type: object
+      required: [schema_version, observations]
+      properties:
+        schema_version: { type: integer, const: 1 }
+        observations:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items: { $ref: "#/components/schemas/Observation" }
+    UploadResponse:
+      type: object
+      properties:
+        accepted: { type: integer }
+        superseded: { type: integer }
+        rejected: { type: integer }
+        map_version: { type: string }
+    Observation:
+      type: object
+      required: [obs_id, captured_at, h3_r9, home_mccmnc, carrier, rat, probes]
+      properties:
+        obs_id: { type: string, format: uuid }
+        captured_at: { type: string, format: date-time }
+        h3_r9: { type: string, example: "8928308280fffff" }
+        accuracy_m: { type: number }
+        home_mccmnc: { type: string }
+        serving_plmn: { type: string }
+        carrier:
+          type: string
+          enum: [CMCC, CU, CT, CBN]
+        rat:
+          type: string
+          enum: [LTE, NR_NSA, NR_SA, UNKNOWN]
+        band: { type: string }
+        signal: { $ref: "#/components/schemas/Signal" }
+        probes:
+          type: array
+          maxItems: 64
+          items: { $ref: "#/components/schemas/Probe" }
+        data_used_bytes: { type: integer, format: int64 }
+        flags: { $ref: "#/components/schemas/Flags" }
+        score_version: { type: string }
+    Signal:
+      type: object
+      properties:
+        rsrp_dbm: { type: integer }
+        rsrq_db: { type: number }
+        sinr_db: { type: number }
+        level: { type: integer, minimum: 0, maximum: 4 }
+    Probe:
+      type: object
+      required: [target, kind, ok]
+      properties:
+        target: { type: string }
+        kind:
+          type: string
+          enum: [ping, tcp, tls, ttfb, down, up, udp_loss]
+        bytes: { type: integer, format: int64 }
+        ms: { type: number }
+        mbps: { type: number }
+        loss_pct: { type: number }
+        ok: { type: boolean }
+        error: { type: string }
+    Flags:
+      type: object
+      properties:
+        vpn: { type: boolean }
+        moving: { type: boolean }
+        transition: { type: boolean }
+        low_accuracy: { type: boolean }
+    CellAggregate:
+      type: object
+      properties:
+        h3: { type: string }
+        carrier: { type: string }
+        rat: { type: string }
+        lat: { type: number }
+        lng: { type: number }
+        n: { type: integer }
+        contributor_n: { type: integer }
+        score: { type: number }
+        score_p10: { type: number }
+        score_p90: { type: number }
+        down_mbps: { type: number, nullable: true }
+        up_mbps: { type: number, nullable: true }
+        latency_ms: { type: number, nullable: true }
+        jitter_ms: { type: number, nullable: true }
+        loss_pct: { type: number, nullable: true }
+        rsrp_dbm: { type: integer, nullable: true }
+        confidence: { type: number }
+        last_captured_at: { type: string, format: date-time }
+    FeatureCollection:
+      type: object
+      properties:
+        type: { type: string, const: FeatureCollection }
+        features:
+          type: array
+          items:
+            type: object
+            properties:
+              type: { type: string, const: Feature }
+              id: { type: string }
+              geometry:
+                type: object
+                properties:
+                  type: { type: string, const: Point }
+                  coordinates:
+                    type: array
+                    items: { type: number }
+                    minItems: 2
+                    maxItems: 2
+              properties: { type: object, additionalProperties: true }

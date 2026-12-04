@@ -1,0 +1,5 @@
+# Optional TLS reverse proxy. Run Caddy beside the server and set your domain.
+signal.example.org {
+	encode zstd gzip
+	reverse_proxy server:8080
+}

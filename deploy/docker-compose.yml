@@ -1,0 +1,47 @@
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-signalmap}
+      POSTGRES_USER: ${POSTGRES_USER:-signalmap}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-in-production}
+    volumes:
+      - signalmap-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-signalmap} -d $${POSTGRES_DB:-signalmap}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  server:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgres://signalmap:change-me-in-production@db:5432/signalmap?sslmode=disable}
+      SIGNAL_MAP_ADDR: :8080
+      SIGNAL_MAP_PUBLIC_BASE_URL: ${SIGNAL_MAP_PUBLIC_BASE_URL:-http://localhost:8080}
+      SIGNAL_MAP_INSTANCE_ID: ${SIGNAL_MAP_INSTANCE_ID:-local-dev}
+      SIGNAL_MAP_DATA_DIR: /data
+      SIGNAL_MAP_MIGRATIONS_DIR: /app/migrations
+      SIGNAL_MAP_WINDOW_DAYS: ${SIGNAL_MAP_WINDOW_DAYS:-90}
+      SIGNAL_MAP_MIN_CONTRIBUTORS: ${SIGNAL_MAP_MIN_CONTRIBUTORS:-1}
+    command: ["sh", "-c", "/app/signalmapd migrate && exec /app/signalmapd serve"]
+    ports:
+      - "8080:8080"
+    volumes:
+      - signalmap-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/healthz"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  signalmap-db:
+  signalmap-data:
