@@ -202,6 +202,28 @@ func (p *Postgres) CellDetail(ctx context.Context, h3 string, filter domain.MapF
 	return domain.CellAggregate{}, ErrNotFound
 }
 
+func (p *Postgres) DeleteContributor(ctx context.Context, contributorID string) error {
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `delete from cell_contributions where contributor_id=$1`, contributorID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `delete from observations where contributor_id=$1`, contributorID); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `delete from contributors where contributor_id=$1`, contributorID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return tx.Commit(ctx)
+}
+
 func (p *Postgres) Close() {
 	p.pool.Close()
 }

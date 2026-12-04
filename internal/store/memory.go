@@ -14,14 +14,14 @@ import (
 type Memory struct {
 	mu           sync.RWMutex
 	contributors map[string]domain.Contributor
-	observations map[string]struct{}
+	observations map[string]string
 	cells        map[string]domain.CellContribution
 }
 
 func NewMemory() *Memory {
 	return &Memory{
 		contributors: make(map[string]domain.Contributor),
-		observations: make(map[string]struct{}),
+		observations: make(map[string]string),
 		cells:        make(map[string]domain.CellContribution),
 	}
 }
@@ -67,7 +67,7 @@ func (m *Memory) Ingest(_ context.Context, contributorID string, observations []
 			res.Rejected++
 			continue
 		}
-		m.observations[obs.ObsID] = struct{}{}
+		m.observations[obs.ObsID] = contributorID
 		res.Accepted++
 		obs.ReceivedAt = now
 		if !obs.RAT.IsMapLayer() {
@@ -134,6 +134,26 @@ func (m *Memory) CellDetail(_ context.Context, h3 string, filter domain.MapFilte
 		}
 	}
 	return domain.CellAggregate{}, ErrNotFound
+}
+
+func (m *Memory) DeleteContributor(_ context.Context, contributorID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.contributors[contributorID]; !ok {
+		return ErrNotFound
+	}
+	delete(m.contributors, contributorID)
+	for key, cell := range m.cells {
+		if cell.ContributorID == contributorID {
+			delete(m.cells, key)
+		}
+	}
+	for obsID, owner := range m.observations {
+		if owner == contributorID {
+			delete(m.observations, obsID)
+		}
+	}
+	return nil
 }
 
 func (m *Memory) Close() {}

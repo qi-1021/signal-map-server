@@ -15,5 +15,6 @@ type Store interface {
 	Ingest(ctx context.Context, contributorID string, observations []domain.Observation) (domain.IngestResult, error)
 	Aggregates(ctx context.Context, filter domain.MapFilter) ([]domain.CellAggregate, error)
 	CellDetail(ctx context.Context, h3 string, filter domain.MapFilter) (domain.CellAggregate, error)
+	DeleteContributor(ctx context.Context, contributorID string) error
 	Close()
 }

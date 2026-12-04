@@ -102,6 +102,32 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
 
+  /api/v1/contributor/self:
+    delete:
+      summary: 删除当前贡献者的全部服务端数据
+      description: |
+        请求体为空，仍需 ECDSA 签名。删除原始观测、格网贡献和贡献者公钥。
+        客户端本地记录不受影响。
+      parameters:
+        - $ref: "#/components/parameters/SmKey"
+        - $ref: "#/components/parameters/SmTimestamp"
+        - $ref: "#/components/parameters/SmNonce"
+        - $ref: "#/components/parameters/SmSignature"
+      responses:
+        "200":
+          description: 已删除
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  deleted: { type: boolean }
+                  contributor_id: { type: string }
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
   /api/v1/map/manifest:
     get:
       summary: 地图图层清单

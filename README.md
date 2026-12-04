@@ -1,5 +1,7 @@
 # 信号地图 · 服务端
 
+[![server-ci](https://github.com/qi-1021/signal-map-server/actions/workflows/ci.yml/badge.svg)](https://github.com/qi-1021/signal-map-server/actions/workflows/ci.yml)
+
 [信号地图](https://github.com/qi-1021/signal-map-android) 的开源服务端。接收 Android
 客户端上传的匿名移动网络测量结果，按 H3 格网聚合，输出 4G/5G 与运营商分层的覆盖
 GeoJSON / 地图瓦片，并预留多实例联邦同步。
@@ -20,10 +22,11 @@ GeoJSON / 地图瓦片，并预留多实例联邦同步。
 - 存储：内存开发模式与 PostgreSQL 实现；
 - 聚合：`(contributor × H3 × 运营商 × 制式)` 最新值覆盖；
 - 地图：`GET /api/v1/map/cells` 输出 GeoJSON FeatureCollection；
+- 删除：签名删除贡献者的原始观测与格网贡献；
 - 探针：ping、下载、上传基础端点；
 - OpenAPI、迁移、Docker Compose、CI 骨架。
 
-还没完成：热力/等高线瓦片、联邦快照、贡献者删除、按月自动分区、真机外场校准。
+还没完成：热力/等高线瓦片、联邦快照、按月自动分区、真机外场校准。
 这些按 [`docs/PLAN.md`](docs/PLAN.md) 的路线图继续。
 
 ## 本地运行
@@ -100,6 +103,7 @@ nonce 重放都会拒绝。
 | GET | `/api/v1/map/manifest` | 图层清单 |
 | GET | `/api/v1/map/cells` | H3 聚合 GeoJSON |
 | GET | `/api/v1/cells/{h3}` | 单格网详情 |
+| DELETE | `/api/v1/contributor/self` | 签名删除贡献者数据 |
 | GET | `/probe/v1/ping` | 时延探针 |
 | GET | `/probe/v1/down` | 下载探针 |
 | POST | `/probe/v1/up` | 上传探针 |

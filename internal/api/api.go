@@ -56,6 +56,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/config", s.handleConfig)
 	s.mux.HandleFunc("POST /api/v1/contributors", s.handleRegisterContributor)
 	s.mux.HandleFunc("POST /api/v1/observations", s.handleObservations)
+	s.mux.HandleFunc("DELETE /api/v1/contributor/self", s.handleDeleteContributor)
 	s.mux.HandleFunc("GET /api/v1/map/manifest", s.handleManifest)
 	s.mux.HandleFunc("GET /api/v1/map/cells", s.handleCells)
 	s.mux.HandleFunc("GET /api/v1/cells/{h3}", s.handleCellDetail)
@@ -159,38 +160,8 @@ func (s *Server) handleObservations(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "bad_body", err.Error())
 		return
 	}
-	keyID := r.Header.Get("X-SM-Key")
-	if keyID == "" {
-		writeError(w, http.StatusUnauthorized, "missing_key", "X-SM-Key required")
-		return
-	}
-	contributor, err := s.st.Contributor(r.Context(), keyID)
-	if errors.Is(err, store.ErrNotFound) {
-		writeError(w, http.StatusUnauthorized, "unknown_key", "contributor not registered")
-		return
-	}
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store_error", err.Error())
-		return
-	}
-	pub, err := auth.ParseECDSAPublicKey(contributor.PublicKey)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "bad_stored_key", "stored public key cannot be parsed")
-		return
-	}
-	timestamp := r.Header.Get("X-SM-Timestamp")
-	nonce := r.Header.Get("X-SM-Nonce")
-	signature := r.Header.Get("X-SM-Signature")
-	if timestamp == "" || nonce == "" || signature == "" {
-		writeError(w, http.StatusUnauthorized, "missing_signature", "signed request headers required")
-		return
-	}
-	if err := auth.Verify(pub, r.Method, r.URL.RequestURI(), body, timestamp, nonce, signature); err != nil {
-		writeError(w, http.StatusUnauthorized, "bad_signature", err.Error())
-		return
-	}
-	if !s.nonces.Accept(nonce) {
-		writeError(w, http.StatusConflict, "replay", "nonce already used")
+	keyID, ok := s.authenticate(w, r, body)
+	if !ok {
 		return
 	}
 	var req uploadRequest
@@ -223,6 +194,65 @@ func (s *Server) handleObservations(w http.ResponseWriter, r *http.Request) {
 		"rejected":    res.Rejected,
 		"map_version": s.now().Format(time.RFC3339),
 	})
+}
+
+func (s *Server) authenticate(w http.ResponseWriter, r *http.Request, body []byte) (string, bool) {
+	keyID := r.Header.Get("X-SM-Key")
+	if keyID == "" {
+		writeError(w, http.StatusUnauthorized, "missing_key", "X-SM-Key required")
+		return "", false
+	}
+	contributor, err := s.st.Contributor(r.Context(), keyID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusUnauthorized, "unknown_key", "contributor not registered")
+		return "", false
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "store_error", err.Error())
+		return "", false
+	}
+	pub, err := auth.ParseECDSAPublicKey(contributor.PublicKey)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "bad_stored_key", "stored public key cannot be parsed")
+		return "", false
+	}
+	timestamp := r.Header.Get("X-SM-Timestamp")
+	nonce := r.Header.Get("X-SM-Nonce")
+	signature := r.Header.Get("X-SM-Signature")
+	if timestamp == "" || nonce == "" || signature == "" {
+		writeError(w, http.StatusUnauthorized, "missing_signature", "signed request headers required")
+		return "", false
+	}
+	if err := auth.Verify(pub, r.Method, r.URL.RequestURI(), body, timestamp, nonce, signature); err != nil {
+		writeError(w, http.StatusUnauthorized, "bad_signature", err.Error())
+		return "", false
+	}
+	if !s.nonces.Accept(nonce) {
+		writeError(w, http.StatusConflict, "replay", "nonce already used")
+		return "", false
+	}
+	return keyID, true
+}
+
+func (s *Server) handleDeleteContributor(w http.ResponseWriter, r *http.Request) {
+	body, err := readLimited(w, r, s.cfg.MaxBodyBytes)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "bad_body", err.Error())
+		return
+	}
+	keyID, ok := s.authenticate(w, r, body)
+	if !ok {
+		return
+	}
+	if err := s.st.DeleteContributor(r.Context(), keyID); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "not_found", "contributor not found")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "delete_failed", err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "contributor_id": keyID})
 }
 
 func (s *Server) validateObservation(obs *domain.Observation) error {

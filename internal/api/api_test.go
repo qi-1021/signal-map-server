@@ -152,4 +152,39 @@ func TestRegisterUploadAndMap(t *testing.T) {
 	if fmt.Sprint(fc.Features[0].Properties["carrier"]) != "CMCC" {
 		t.Fatalf("unexpected properties: %+v", fc.Features[0].Properties)
 	}
+	reqDelete, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/v1/contributor/self", nil)
+	reqDelete.Header.Set("X-SM-Key", registered.ID)
+	delTS := strconv.FormatInt(time.Now().Unix(), 10)
+	delNonce := "delete1234567890"
+	reqDelete.Header.Set("X-SM-Timestamp", delTS)
+	reqDelete.Header.Set("X-SM-Nonce", delNonce)
+	delDigest := sha256.Sum256(auth.Canonical(http.MethodDelete, reqDelete.URL.RequestURI(), auth.BodyHash(nil), delTS, delNonce))
+	delSig, err := ecdsa.SignASN1(rand.Reader, priv, delDigest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqDelete.Header.Set("X-SM-Signature", base64.RawURLEncoding.EncodeToString(delSig))
+	delResp, err := http.DefaultClient.Do(reqDelete)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer delResp.Body.Close()
+	if delResp.StatusCode != http.StatusOK {
+		t.Fatalf("delete status = %d", delResp.StatusCode)
+	}
+
+	resp4, err := http.Get(ts.URL + "/api/v1/map/cells?carrier=CMCC&rat=NR_NSA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp4.Body.Close()
+	var after struct {
+		Features []any `json:"features"`
+	}
+	if err := json.NewDecoder(resp4.Body).Decode(&after); err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Features) != 0 {
+		t.Fatalf("map still has %d features after deletion", len(after.Features))
+	}
 }
