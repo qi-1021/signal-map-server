@@ -31,7 +31,7 @@ func Compute(obs domain.Observation) (float64, Metrics) {
 			hasOK = true
 		}
 		switch p.Kind {
-		case "ping", "tcp", "tls", "ttfb":
+		case "ping", "tcp", "tls", "ttfb", "http_head":
 			if p.OK && p.Ms != nil {
 				latencies = append(latencies, *p.Ms)
 			}
@@ -61,6 +61,9 @@ func Compute(obs domain.Observation) (float64, Metrics) {
 	}
 	m.Signal = signalPtr(obs.RAT, obs.Signal.RSRPDBm)
 
+	if obs.Flags.InternetOK != nil && !*obs.Flags.InternetOK {
+		return 0, m
+	}
 	if hasProbe && !hasOK {
 		return 0, m
 	}

@@ -57,10 +57,11 @@ type ProbeResult struct {
 }
 
 type Flags struct {
-	VPN         bool `json:"vpn,omitempty"`
-	Moving      bool `json:"moving,omitempty"`
-	Transition  bool `json:"transition,omitempty"`
-	LowAccuracy bool `json:"low_accuracy,omitempty"`
+	VPN         bool  `json:"vpn,omitempty"`
+	Moving      bool  `json:"moving,omitempty"`
+	Transition  bool  `json:"transition,omitempty"`
+	LowAccuracy bool  `json:"low_accuracy,omitempty"`
+	InternetOK  *bool `json:"internet_ok,omitempty"`
 }
 
 type Observation struct {

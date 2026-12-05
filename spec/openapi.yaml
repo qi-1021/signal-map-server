@@ -438,7 +438,7 @@ components:
         target: { type: string }
         kind:
           type: string
-          enum: [ping, tcp, tls, ttfb, down, up, udp_loss]
+          enum: [ping, tcp, tls, ttfb, http_head, down, up, udp_loss]
         bytes: { type: integer, format: int64 }
         ms: { type: number }
         mbps: { type: number }
@@ -452,6 +452,9 @@ components:
         moving: { type: boolean }
         transition: { type: boolean }
         low_accuracy: { type: boolean }
+        internet_ok:
+          type: boolean
+          description: 公网可达性探测结果；false 时服务端强制评分为 0
     CellAggregate:
       type: object
       properties:

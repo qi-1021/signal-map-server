@@ -66,3 +66,19 @@ func TestAllProbesFailed(t *testing.T) {
 		t.Fatalf("score = %.1f, want 0 when all probes failed", got)
 	}
 }
+
+func TestInternetFalseForcesZero(t *testing.T) {
+	internet := false
+	rsrp := -80
+	down := 100.0
+	obs := domain.Observation{
+		RAT:    domain.RATNRSA,
+		Signal: domain.Signal{RSRPDBm: &rsrp},
+		Flags:  domain.Flags{InternetOK: &internet},
+		Probes: []domain.ProbeResult{{Kind: "http_head", OK: true}, {Kind: "down", Mbps: &down, OK: true}},
+	}
+	got, _ := Compute(obs)
+	if got != 0 {
+		t.Fatalf("score = %.1f, want 0 when internet_ok=false", got)
+	}
+}
