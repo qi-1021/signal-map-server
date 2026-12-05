@@ -7,7 +7,7 @@ import (
 	"github.com/qi-1021/signal-map-server/internal/domain"
 )
 
-const Version = "score-v1"
+const Version = "score-v2"
 
 type Metrics struct {
 	DownMbps  *float64
@@ -25,6 +25,8 @@ func Compute(obs domain.Observation) (float64, Metrics) {
 	var losses []float64
 	hasProbe := len(obs.Probes) > 0
 	hasOK := false
+	hasDownProbe := false
+	hasDownOK := false
 
 	for _, p := range obs.Probes {
 		if p.OK {
@@ -36,7 +38,9 @@ func Compute(obs domain.Observation) (float64, Metrics) {
 				latencies = append(latencies, *p.Ms)
 			}
 		case "down":
+			hasDownProbe = true
 			if p.OK && p.Mbps != nil {
+				hasDownOK = true
 				downs = append(downs, *p.Mbps)
 			}
 		case "up":
@@ -65,6 +69,9 @@ func Compute(obs domain.Observation) (float64, Metrics) {
 		return 0, m
 	}
 	if hasProbe && !hasOK {
+		return 0, m
+	}
+	if hasDownProbe && !hasDownOK {
 		return 0, m
 	}
 
@@ -143,7 +150,7 @@ func normalizeDown(v *float64) *float64 {
 	if v == nil || *v < 0 {
 		return nil
 	}
-	x := math.Log10(1+*v) / math.Log10(201)
+	x := math.Log10(1+*v) / math.Log10(101)
 	x = clamp(x, 0, 1)
 	return &x
 }
@@ -152,7 +159,7 @@ func normalizeUp(v *float64) *float64 {
 	if v == nil || *v < 0 {
 		return nil
 	}
-	x := math.Log10(1+*v) / math.Log10(51)
+	x := math.Log10(1+*v) / math.Log10(31)
 	x = clamp(x, 0, 1)
 	return &x
 }
@@ -161,7 +168,7 @@ func normalizeLatency(v *float64) *float64 {
 	if v == nil || *v < 0 {
 		return nil
 	}
-	x := (300 - *v) / 280
+	x := (250 - *v) / 220
 	x = clamp(x, 0, 1)
 	return &x
 }
@@ -170,7 +177,7 @@ func normalizeJitter(v *float64) *float64 {
 	if v == nil || *v < 0 {
 		return nil
 	}
-	x := 1 - *v/100
+	x := 1 - *v/80
 	x = clamp(x, 0, 1)
 	return &x
 }
